@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Magical Hands ✨</title>
+<style>
+  * { box-sizing: border-box; margin:0; padding:0; }
+  body {
+    background:#0b0b0f;
+    color:#fff;
+    font-family: Georgia, 'Times New Roman', serif;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    min-height:100vh;
+    padding:24px 12px;
+    gap:16px;
+  }
+  h1 {
+    font-weight:400;
+    font-size:28px;
+    letter-spacing:0.5px;
+  }
+  .sub {
+    font-family: -apple-system, sans-serif;
+    font-size:13px;
+    color:#999;
+    text-align:center;
+    max-width:480px;
+  }
+  .stage {
+    position:relative;
+    width:480px;
+    max-width:92vw;
+    aspect-ratio: 9/16;
+    background:#111;
+    border-radius:16px;
+    overflow:hidden;
+    box-shadow:0 20px 60px rgba(0,0,0,0.5);
+  }
+  video { display:none; }
+  canvas {
+    position:absolute;
+    top:0; left:0;
+    width:100%; height:100%;
+  }
+  .status {
+    position:absolute;
+    top:12px; left:0; right:0;
+    text-align:center;
+    font-family:-apple-system, sans-serif;
+    font-size:12px;
+    color:#ddd;
+    background:rgba(0,0,0,0.35);
+    padding:6px 0;
+    z-index:5;
+  }
+  .controls {
+    position:absolute;
+    bottom:18px; left:0; right:0;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:18px;
+    z-index:5;
+  }
+  .shutter {
+    width:64px; height:64px;
+    border-radius:50%;
+    background:#fff;
+    border:4px solid rgba(255,255,255,0.35);
+    cursor:pointer;
+    transition: transform 0.15s ease;
+  }
+  .shutter:active { transform: scale(0.9); }
+  select, button.tool {
+    background:rgba(255,255,255,0.12);
+    border:1px solid rgba(255,255,255,0.25);
+    color:#fff;
+    border-radius:20px;
+    padding:6px 12px;
+    font-family:-apple-system, sans-serif;
+    font-size:12px;
+    cursor:pointer;
+  }
+  .flash {
+    position:absolute; inset:0;
+    background:#fff;
+    opacity:0;
+    pointer-events:none;
+    z-index:6;
+  }
+  .snap-preview {
+    position:fixed;
+    inset:0;
+    background:rgba(0,0,0,0.85);
+    display:none;
+    align-items:center;
+    justify-content:center;
+    flex-direction:column;
+    gap:16px;
+    z-index:50;
+  }
+  .snap-preview img {
+    max-width:90vw;
+    max-height:75vh;
+    border-radius:12px;
+    box-shadow:0 10px 40px rgba(0,0,0,0.6);
+  }
+  .snap-preview .row { display:flex; gap:12px; }
+  .snap-preview button {
+    font-family:-apple-system, sans-serif;
+    padding:10px 20px;
+    border-radius:24px;
+    border:none;
+    cursor:pointer;
+    font-size:14px;
+  }
+  .btn-download { background:#fff; color:#111; }
+  .btn-close { background:rgba(255,255,255,0.15); color:#fff; }
+  .error-box {
+    max-width:460px;
+    text-align:center;
+    font-family:-apple-system, sans-serif;
+    font-size:13px;
+    color:#f5b5b5;
+    background:rgba(255,80,80,0.08);
+    border:1px solid rgba(255,80,80,0.25);
+    border-radius:10px;
+    padding:14px 16px;
+    display:none;
+  }
+</style>
+</head>
+<body>
+
+  <h1>This is so cool ! 🌸</h1>
+  <div class="sub">Point with your index finger to grow different flowers — roses, daisies, sunflowers, tulips, cherry blossoms and lavender. Open your hand to scatter them.</div>
+
+  <div class="stage">
+    <video id="video" playsinline></video>
+    <canvas id="canvas"></canvas>
+    <div class="status" id="status">Loading hand tracking…</div>
+    <div class="flash" id="flash"></div>
+    <div class="controls">
+      <select id="emojiSet">
+        <option value="flowers">🌸 Flowers</option>
+        <option value="hearts">💖 Hearts</option>
+        <option value="stars">✨ Stars</option>
+        <option value="sparkle">🌈 Mixed</option>
+      </select>
+      <div class="shutter" id="shutter" title="Take photo"></div>
+      <button class="tool" id="clearBtn">Clear</button>
+      <button class="tool" id="dotsBtn">Show hand lines</button>
+    </div>
+  </div>
+
+  <div class="error-box" id="errorBox"></div>
+
+  <div class="snap-preview" id="snapPreview">
+    <img id="snapImg" alt="captured photo">
+    <div class="row">
+      <button class="btn-download" id="downloadBtn">Download</button>
+      <button class="btn-close" id="closeBtn">Close</button>
+    </div>
+  </div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script>
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const statusEl = document.getElementById('status');
+const errorBox = document.getElementById('errorBox');
+const flash = document.getElementById('flash');
+const emojiSetSel = document.getElementById('emojiSet');
+const shutter = document.getElementById('shutter');
+const clearBtn = document.getElementById('clearBtn');
+
+const snapPreview = document.getElementById('snapPreview');
+const snapImg = document.getElementById('snapImg');
+const downloadBtn = document.getElementById('downloadBtn');
+const closeBtn = document.getElementById('closeBtn');
+
+const STAGE_W = 480, STAGE_H = 853;
+canvas.width = STAGE_W;
+canvas.height = STAGE_H;
+
+const EMOJI_SETS = {
+  flowers: ['🌸','🌼','🌺','🌻','💮','🌷','🌹'],
+  hearts: ['💖','💕','💗','❤️','💓','💘'],
+  stars: ['✨','⭐','🌟','💫'],
+  sparkle: ['🌸','💖','✨','🌟','🌈','🌷','⭐']
+};
+
+let particles = [];
+
+// Flower-wand state: flowers are planted with the index finger and scatter
+// when an open palm is detected.
+let flowers = [];
+let sparks = [];
+const FLOWER_LIMIT = 130;
+const PLANT_INTERVAL = 55;
+const SCATTER_COOLDOWN = 260;
+let lastPlantTime = 0;
+let lastScatterTime = 0;
+
+// Two hands are supported.
+const FINGERS = [
+  { name: 'index', tip: 8, pip: 6, mcp: 5 }
+];
+
+const smoothed = [{}, {}];
+const SMOOTHING = 0.38;
+let showDots = false;
+let missedFrames = 0;
+const MISSED_FRAMES_BEFORE_LOST = 6;
+
+const palette = [
+  '#ff5d7d','#ff8f00','#ffd43b','#7bdc38','#00c2ff',
+  '#7c5cff','#f15bb5','#ffffff','#ff3b30'
+];
+
+function smoothPoint(handIdx, key, x, y) {
+  const store = smoothed[handIdx];
+  if (!store[key]) store[key] = { x, y };
+  else {
+    store[key].x = store[key].x * SMOOTHING + x * (1 - SMOOTHING);
+    store[key].y = store[key].y * SMOOTHING + y * (1 - SMOOTHING);
+  }
+  return store[key];
+}
+
+function randomFlower(x, y) {
+  const types = ['daisy','rose','sunflower','tulip','sakura','lavender'];
+  const type = types[Math.floor(Math.random() * types.length)];
+
+  const palettes = {
+    daisy: {
+      petals: ['#ffffff','#fff4fa'],
+      center: ['#ffd34e','#f5a623']
+    },
+    rose: {
+      petals: ['#ff477e','#ff6f91','#e83e6f'],
+      center: ['#b51f52','#d92d61']
+    },
+    sunflower: {
+      petals: ['#ffc928','#ff9f1c','#ffd166'],
+      center: ['#6b3f1d','#8b551f']
+    },
+    tulip: {
+      petals: ['#ff4d6d','#ff758f','#c9184a'],
+      center: ['#8f1537','#6d102c']
+    },
+    sakura: {
+      petals: ['#ffd6e7','#ffb3c6','#fff0f6'],
+      center: ['#d94f70','#f28aa5']
+    },
+    lavender: {
+      petals: ['#9b7ede','#7b61b8','#c4b5fd'],
+      center: ['#5b3f92','#6d4bb1']
+    }
+  };
+
+  const p = palettes[type];
+
+  return {
+    x, y,
+    ox:x, oy:y,
+    size:13 + Math.random()*14,
+    type,
+    petals:5 + Math.floor(Math.random()*4),
+    petal:p.petals[Math.floor(Math.random()*p.petals.length)],
+    center:p.center[Math.floor(Math.random()*p.center.length)],
+    angle:(Math.random()-0.5)*0.45,
+    rot:0,
+    vr:(Math.random()-0.5)*0.08,
+    vx:0, vy:0,
+    life:1,
+    scatter:false
+  };
+}
+
+function drawFlower(f) {
+  ctx.save();
+  ctx.translate(f.x, f.y);
+  ctx.rotate(f.angle + f.rot);
+  ctx.globalAlpha = Math.max(0, Math.min(1, f.life));
+
+  const r = f.size * 0.48;
+
+  if (f.type === 'rose') {
+    // Layered spiral rose.
+    for (let i=0;i<7;i++) {
+      const a = i * 0.88;
+      const rr = r * (0.25 + i*0.075);
+      ctx.save();
+      ctx.rotate(a);
+      ctx.fillStyle = i % 2 ? '#ff6f91' : f.petal;
+      ctx.beginPath();
+      ctx.ellipse(rr*0.22, -rr*0.55, rr*0.45, rr*0.62, 0, 0, Math.PI*2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = f.center;
+    ctx.beginPath();
+    ctx.arc(0,0,r*.22,0,Math.PI*2);
+    ctx.fill();
+
+  } else if (f.type === 'sunflower') {
+    // Large golden petals with a dark seed center.
+    for (let i=0;i<12;i++) {
+      ctx.save();
+      ctx.rotate(i*Math.PI*2/12);
+      ctx.fillStyle = f.petal;
+      ctx.beginPath();
+      ctx.ellipse(0,-r*.72,r*.28,r*.72,0,0,Math.PI*2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = f.center;
+    ctx.beginPath();
+    ctx.arc(0,0,r*.36,0,Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle = '#4a2c16';
+    for(let i=0;i<8;i++){
+      const a=i*Math.PI/4;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a)*r*.2,Math.sin(a)*r*.2,r*.045,0,Math.PI*2);
+      ctx.fill();
+    }
+
+  } else if (f.type === 'tulip') {
+    // Tulip cup silhouette.
+    ctx.fillStyle = f.petal;
+    ctx.beginPath();
+    ctx.moveTo(-r*.72,-r*.65);
+    ctx.quadraticCurveTo(-r*.48,-r*.05,-r*.42,r*.5);
+    ctx.quadraticCurveTo(0,r*.85,r*.42,r*.5);
+    ctx.quadraticCurveTo(r*.48,-r*.05,r*.72,-r*.65);
+    ctx.quadraticCurveTo(r*.35,-r*.35,0,-r*.15);
+    ctx.quadraticCurveTo(-r*.35,-r*.35,-r*.72,-r*.65);
+    ctx.fill();
+    ctx.fillStyle='#4da64d';
+    ctx.beginPath();
+    ctx.moveTo(-r*.08,r*.52);
+    ctx.lineTo(-r*.02,r*1.18);
+    ctx.lineTo(r*.08,r*.52);
+    ctx.fill();
+
+  } else if (f.type === 'sakura') {
+    // Five rounded cherry-blossom petals.
+    for(let i=0;i<5;i++){
+      ctx.save();
+      ctx.rotate(i*Math.PI*2/5);
+      ctx.fillStyle=f.petal;
+      ctx.beginPath();
+      ctx.moveTo(0,-r*.12);
+      ctx.bezierCurveTo(-r*.52,-r*.72,-r*.8,-r*.2,0,r*.22);
+      ctx.bezierCurveTo(r*.8,-r*.2,r*.52,-r*.72,0,-r*.12);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle=f.center;
+    ctx.beginPath();
+    ctx.arc(0,0,r*.15,0,Math.PI*2);
+    ctx.fill();
+
+  } else if (f.type === 'lavender') {
+    // Small clustered lavender buds on a stem.
+    ctx.strokeStyle='#4d9a52';
+    ctx.lineWidth=Math.max(1,r*.12);
+    ctx.beginPath();
+    ctx.moveTo(0,r*.95);
+    ctx.quadraticCurveTo(-r*.08,r*.3,0,-r*.75);
+    ctx.stroke();
+
+    for(let i=0;i<8;i++){
+      const yy = r*.55 - i*r*.17;
+      const side = i%2===0 ? -1 : 1;
+      ctx.fillStyle=f.petal;
+      ctx.beginPath();
+      ctx.ellipse(side*r*.18,yy,r*.16,r*.25,side*.45,0,Math.PI*2);
+      ctx.fill();
+    }
+
+  } else {
+    // Daisy: clean round petals and a bright center.
+    for(let i=0;i<f.petals;i++){
+      ctx.save();
+      ctx.rotate(i*Math.PI*2/f.petals);
+      ctx.fillStyle=f.petal;
+      ctx.beginPath();
+      ctx.ellipse(0,-r*.68,r*.35,r*.68,0,0,Math.PI*2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle=f.center;
+    ctx.beginPath();
+    ctx.arc(0,0,r*.34,0,Math.PI*2);
+    ctx.fill();
+  }
+
+  // Tiny highlight gives every flower a soft animated-camera feel.
+  ctx.fillStyle='rgba(255,255,255,.42)';
+  ctx.beginPath();
+  ctx.arc(-r*.14,-r*.15,Math.max(1.2,r*.08),0,Math.PI*2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function plantFlower(x, y) {
+  const now = performance.now();
+  if (now - lastPlantTime < PLANT_INTERVAL) return;
+  lastPlantTime = now;
+
+  flowers.push(randomFlower(
+    x + (Math.random() - 0.5) * 10,
+    y + (Math.random() - 0.5) * 10
+  ));
+
+  if (flowers.length > FLOWER_LIMIT) {
+    flowers.splice(0, flowers.length - FLOWER_LIMIT);
+  }
+}
+
+function isFingerExtended(landmarks, finger) {
+  const wrist = landmarks[0];
+  const tip = landmarks[finger.tip];
+  const pip = landmarks[finger.pip];
+  const mcp = landmarks[finger.mcp];
+
+  const dTip = Math.hypot(tip.x - wrist.x, tip.y - wrist.y);
+  const dPip = Math.hypot(pip.x - wrist.x, pip.y - wrist.y);
+  const distanceExtended = dTip > dPip * 1.05;
+
+  const v1x = pip.x - mcp.x, v1y = pip.y - mcp.y;
+  const v2x = tip.x - pip.x, v2y = tip.y - pip.y;
+  const dot = v1x * v2x + v1y * v2y;
+  const mag1 = Math.hypot(v1x, v1y);
+  const mag2 = Math.hypot(v2x, v2y);
+  const cosAngle = mag1 && mag2 ? dot / (mag1 * mag2) : 0;
+
+  return distanceExtended && cosAngle > 0.45;
+}
+
+function isOpenPalm(landmarks) {
+  const fingers = [
+    [8,6,5], [12,10,9], [16,14,13], [20,18,17]
+  ];
+  let extended = 0;
+  for (const f of fingers) {
+    if (isFingerExtended(landmarks, {
+      tip:f[0], pip:f[1], mcp:f[2]
+    })) extended++;
+  }
+  return extended >= 3;
+}
+
+function palmPoint(landmarks) {
+  const ids = [0,5,9,13,17];
+  let x = 0, y = 0;
+  ids.forEach(i => { x += landmarks[i].x; y += landmarks[i].y; });
+  return { x: x / ids.length, y: y / ids.length };
+}
+
+function scatterFlowers(x, y) {
+  const now = performance.now();
+  if (now - lastScatterTime < SCATTER_COOLDOWN) return;
+  lastScatterTime = now;
+
+  for (const f of flowers) {
+    if (f.scatter) continue;
+
+    const dx = f.x - x;
+    const dy = f.y - y;
+    const d = Math.hypot(dx, dy) || 1;
+    const power = 5 + Math.random() * 5 + Math.max(0, 300 - d) * 0.008;
+
+    f.vx = dx / d * power + (Math.random() - 0.5) * 2;
+    f.vy = dy / d * power + (Math.random() - 0.5) * 2;
+    f.vr = (Math.random() - 0.5) * 0.18;
+    f.scatter = true;
+  }
+
+  for (let i = 0; i < 42; i++) {
+    sparks.push({
+      x: x + (Math.random() - 0.5) * 20,
+      y: y + (Math.random() - 0.5) * 20,
+      vx: (Math.random() - 0.5) * 8,
+      vy: (Math.random() - 0.5) * 8,
+      life: 1,
+      size: 1 + Math.random() * 3
+    });
+  }
+}
+
+function drawHandLines(landmarks) {
+  const pts = landmarks.map(p => ({
+    x: (1 - p.x) * canvas.width,
+    y: p.y * canvas.height
+  }));
+
+  const connections = [
+    [0,1],[1,2],[2,3],[3,4],
+    [0,5],[5,6],[6,7],[7,8],
+    [0,9],[9,10],[10,11],[11,12],
+    [0,13],[13,14],[14,15],[15,16],
+    [0,17],[17,18],[18,19],[19,20],
+    [5,9],[9,13],[13,17]
+  ];
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,.65)';
+  ctx.lineWidth = 1.2;
+  ctx.shadowBlur = 3;
+  ctx.shadowColor = 'rgba(255,255,255,.5)';
+
+  connections.forEach(([a,b]) => {
+    ctx.beginPath();
+    ctx.moveTo(pts[a].x, pts[a].y);
+    ctx.lineTo(pts[b].x, pts[b].y);
+    ctx.stroke();
+  });
+
+  pts.forEach((p,i) => {
+    ctx.fillStyle = i === 8 ? '#fff' : 'rgba(255,255,255,.7)';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, i === 8 ? 3 : 1.7, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  ctx.restore();
+}
+
+function updateAndDrawParticles() {
+  particles = particles.filter(p => p.life > 0);
+
+  for (const p of particles) {
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vx *= 0.96;
+    p.vy *= 0.96;
+    p.life -= p.decay || 0.025;
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, p.life);
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size || 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function updateFlowers() {
+  const now = performance.now();
+
+  flowers = flowers.filter(f =>
+    f.life > 0 &&
+    f.x > -120 && f.x < canvas.width + 120 &&
+    f.y > -120 && f.y < canvas.height + 120
+  );
+
+  for (const f of flowers) {
+    if (f.scatter) {
+      f.x += f.vx;
+      f.y += f.vy;
+      f.vx *= 0.965;
+      f.vy *= 0.965;
+      f.vy += 0.055;
+      f.rot += f.vr;
+      f.life -= 0.012;
+    } else {
+      f.x += Math.sin(now * 0.002 + f.oy) * 0.04;
+      f.y += Math.cos(now * 0.0015 + f.ox) * 0.03;
+      f.rot += f.vr * 0.03;
+    }
+
+    drawFlower(f);
+  }
+}
+
+function onResults(results) {
+  ctx.save();
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Mirror camera exactly like a selfie.
+  ctx.translate(canvas.width, 0);
+  ctx.scale(-1, 1);
+  ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
+  ctx.restore();
+
+  const hasHands =
+    results.multiHandLandmarks &&
+    results.multiHandLandmarks.length > 0;
+
+  let planting = false;
+  let openPalm = false;
+
+  if (hasHands) {
+    missedFrames = 0;
+
+    statusEl.textContent =
+      results.multiHandLandmarks.length > 1
+        ? 'Tracking both hands 👆👆'
+        : 'Tracking your hand 👆';
+
+    results.multiHandLandmarks.forEach((landmarks, handIdx) => {
+      const rawTip = landmarks[8];
+
+      const rawX = (1 - rawTip.x) * canvas.width;
+      const rawY = rawTip.y * canvas.height;
+
+      const smooth = smoothPoint(
+        handIdx, 'index', rawX, rawY
+      );
+
+      const indexExtended = isFingerExtended(
+        landmarks,
+        FINGERS[0]
+      );
+
+      if (indexExtended && !isOpenPalm(landmarks)) {
+        plantFlower(smooth.x, smooth.y);
+        planting = true;
+      }
+
+      if (isOpenPalm(landmarks)) {
+        const palm = palmPoint(landmarks);
+        scatterFlowers(
+          (1 - palm.x) * canvas.width,
+          palm.y * canvas.height
+        );
+        openPalm = true;
+
+        // Show the hand skeleton only while the palm is open,
+        // matching the visual structure of the reference effect.
+        if (showDots) drawHandLines(landmarks);
+      }
+    });
+  } else {
+    missedFrames++;
+
+    if (missedFrames > MISSED_FRAMES_BEFORE_LOST) {
+      statusEl.textContent = 'Show your hand to the camera 👋';
+      smoothed[0] = {};
+      smoothed[1] = {};
+    }
+  }
+
+  updateFlowers();
+  updateAndDrawParticles();
+
+  if (openPalm) {
+    statusEl.textContent = 'Open hand — flowers scatter 🌸';
+  } else if (planting) {
+    statusEl.textContent = 'Point — flowers grow 🌸';
+  }
+}
+
+const hands = new Hands({
+  locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+});
+hands.setOptions({
+  maxNumHands: 2,
+  modelComplexity: 1,
+  minDetectionConfidence: 0.55,
+  minTrackingConfidence: 0.55
+});
+hands.onResults(onResults);
+
+async function getStreamWithFallback() {
+  const attempts = [
+    { video: { width: { ideal: 480 }, height: { ideal: 853 }, facingMode: 'user' }, audio: false },
+    { video: { facingMode: 'user' }, audio: false },
+    { video: true, audio: false }
+  ];
+  let lastErr;
+  for (const constraints of attempts) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
+
+async function start() {
+  try {
+    const stream = await getStreamWithFallback();
+    video.srcObject = stream;
+    await video.play();
+    statusEl.textContent = 'Loading hand tracking model…';
+
+    const camera = new Camera(video, {
+      onFrame: async () => {
+        await hands.send({ image: video });
+      },
+      width: 480,
+      height: 853
+    });
+    camera.start();
+  } catch (err) {
+    statusEl.textContent = 'Camera unavailable';
+    errorBox.style.display = 'block';
+    if (err && err.name === 'NotAllowedError') {
+      errorBox.textContent = 'Camera permission was denied. Click the camera icon in your browser\'s address bar to allow access, then reload the page.';
+    } else if (err && err.name === 'NotFoundError') {
+      errorBox.textContent = 'No camera was found on this device.';
+    } else {
+      errorBox.textContent = 'Could not access your camera in this preview (' + (err && err.message ? err.message : err) + '). Download the HTML file and open it directly in your browser (Chrome/Edge) to grant camera access and run the full effect locally.';
+    }
+  }
+}
+
+window.addEventListener('error', (e) => {
+  if (typeof Hands === 'undefined' || typeof Camera === 'undefined') {
+    statusEl.textContent = 'Failed to load tracking model';
+    errorBox.style.display = 'block';
+    errorBox.textContent = 'The hand-tracking library failed to load from the CDN. Check your internet connection and reload the page.';
+  }
+});
+
+clearBtn.addEventListener('click', () => {
+  particles = [];
+  flowers = [];
+  sparks = [];
+  statusEl.textContent = 'Cleared — point to grow flowers 🌸';
+});
+
+const dotsBtn = document.getElementById('dotsBtn');
+dotsBtn.addEventListener('click', () => {
+  showDots = !showDots;
+  dotsBtn.textContent = showDots ? 'Hide hand lines' : 'Show hand lines';
+});
+
+shutter.addEventListener('click', () => {
+  flash.style.transition = 'opacity 0.1s ease';
+  flash.style.opacity = '0.85';
+  setTimeout(() => { flash.style.opacity = '0'; }, 120);
+  const dataUrl = canvas.toDataURL('image/png');
+  snapImg.src = dataUrl;
+  snapPreview.style.display = 'flex';
+});
+
+downloadBtn.addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.href = snapImg.src;
+  a.download = 'magical-hands-photo.png';
+  a.click();
+});
+closeBtn.addEventListener('click', () => { snapPreview.style.display = 'none'; });
+
+start();
+</script>
+</body>
+</html>
